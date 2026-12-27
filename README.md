@@ -1,6 +1,6 @@
 # iqihang-toolkit
 
-批量下载爱启航已购课程为 MP4，也可以通过命令行用 mpv 播放课程。
+通过本地网页控制台或命令行，把爱启航已购课程批量下载为 MP4。
 
 本项目借鉴自 [Tony15246/iqihang-cli](https://github.com/Tony15246/iqihang-cli)，在此基础上加入了本地网页控制台和批量下载管理。
 
@@ -25,10 +25,10 @@ python webui.py
 如果已经在网页控制台保存了设置，可以直接运行以下命令。
 
 ```bash
-python test.py
+python test.py -d
 ```
 
-按提示选择课程和课时。需要用 mpv 播放时，先安装 mpv，再在网页设置中填写它的路径。使用 `python test.py -d` 可跳过操作菜单，直接下载所选课时。
+按提示选择课程和课时，选好后就会开始下载。
 
 也可以在项目根目录手动创建 `config.json`，填写自己的账号和可执行文件路径。
 
@@ -36,9 +36,8 @@ python test.py
 {
   "phone": "你的手机号",
   "password": "你的密码",
-  "ffmpeg_path": "C:/tools/ffmpeg/bin/ffmpeg.exe",
-  "mpv_path": "C:/tools/mpv/mpv.exe"
+  "ffmpeg_path": "C:/tools/ffmpeg/bin/ffmpeg.exe"
 }
 ```
 
-FFmpeg 已加入系统 PATH 时，`ffmpeg_path` 可留空。只下载课程时，可省略 `mpv_path`。账号密码保存在本地的 `config.json`，请勿分享此文件。
+FFmpeg 已加入系统 PATH 时，`ffmpeg_path` 可留空。账号密码保存在本地的 `config.json`，请勿分享此文件。
