@@ -25,7 +25,7 @@ python webui.py
 如果已经在网页控制台保存了设置，可以直接运行以下命令。
 
 ```bash
-python test.py -d
+python cli.py -d
 ```
 
 按提示选择课程和课时，选好后就会开始下载。
