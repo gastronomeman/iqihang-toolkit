@@ -399,12 +399,6 @@ async function loadFiles(updateLessons = false) {
     }
   } catch (e) { $('fileList').innerHTML = '<div class="empty">无法读取目录：' + escapeHtml(e.message) + '</div>'; }
 }
-const STATUS_NAME = {
-  '开始': '准备中', '跳过': '跳过', '完成': '完成', '失败': '失败', '已取消': '已取消',
-  '分片下载': '分片下载', 'AES 分片下载': '加密分片下载', '合成 MP4': '合成 MP4',
-  '分块下载': '分块下载', '合并分块': '合并分块', 'ffmpeg 下载': 'ffmpeg 下载', 'ffmpeg 完成': 'ffmpeg 完成',
-  '直连下载': '直连下载', '直连完成': '直连完成'
-};
 const FINAL_STATUSES = new Set(['跳过', '完成', '失败', '已取消']);
 function renderTasks(tasks) {
   if (!tasks.length) { $('taskList').innerHTML = '<div class="empty">暂无任务</div>'; return; }
@@ -413,11 +407,10 @@ function renderTasks(tasks) {
     const known = t.total > 0;
     const isPaused = state.paused && !FINAL_STATUSES.has(t.status);
     const cls = isPaused ? 'paused' : t.status === '完成' ? 'done' : (t.status === '失败' || t.status === '已取消') ? 'fail' : '';
-    const statusText = isPaused ? '已暂停' : (STATUS_NAME[t.status] || escapeHtml(t.status || '运行中'));
+    const status = t.status === '开始' ? '准备中' : t.status || '运行中';
+    const statusText = isPaused ? '已暂停' : escapeHtml(status);
     const amount = t.unit === '秒'
       ? `${Math.round(t.done)}/${Math.round(t.total)} 秒 · ${fmtSize(t.downloaded || 0)}`
-      : t.unit === '片'
-      ? `${t.done}/${t.total} 片 · ${fmtSize(t.downloaded || 0)}`
       : known ? `${fmtSize(t.done)} / ${fmtSize(t.total)}`
               : `已写入 ${fmtSize(t.done || t.downloaded || 0)}`;
     const speed = t.speed ? ` · ${Number(t.speed).toFixed(1)} MB/s` : '';

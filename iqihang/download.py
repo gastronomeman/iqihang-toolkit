@@ -80,74 +80,6 @@ def fetch_with_retry(url, cookie=None, headers=None, timeout=DL_TIMEOUT):
     raise RuntimeError(f"分块下载失败（重试 {CHUNK_RETRY} 次）：{last_err}")
 
 
-def prepare_hls_playlist(url, cookie, tmp_dir):
-    """下载 m3u8 及密钥，生成指向本地分片的播放列表；不支持的结构返回 None。"""
-    try:
-        text = fetch_with_retry(url, cookie).decode("utf-8", errors="replace")
-    except RuntimeError:
-        return None
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if not lines or lines[0] != "#EXTM3U":
-        return None
-    uri_lines = [line for line in lines if not line.startswith("#")]
-    # 主播放列表：选带宽最高的子播放列表
-    if uri_lines and all(urlparse(u).path.lower().endswith(".m3u8") for u in uri_lines):
-        best_idx, best_bw = 0, -1
-        for i, line in enumerate(lines):
-            if line.startswith("#EXT-X-STREAM-INF"):
-                match = re.search(r"BANDWIDTH=(\d+)", line)
-                bw = int(match.group(1)) if match else 0
-                if bw > best_bw:
-                    best_bw, best_idx = bw, i + 1
-        sub = lines[best_idx] if best_idx < len(lines) else uri_lines[0]
-        return prepare_hls_playlist(urljoin(url, sub), cookie, tmp_dir)
-
-    if any(line.startswith("#EXT-X-BYTERANGE") for line in lines):
-        return None
-
-    local_lines, seg_tasks, seg_index = [], [], 0
-    for line in lines:
-        if line.startswith("#EXT-X-KEY"):
-            method = re.search(r"METHOD=([^,]+)", line)
-            name = method.group(1).strip() if method else "NONE"
-            if name not in ("NONE", "AES-128"):
-                return None
-            if name == "AES-128":
-                uri = re.search(r'URI="([^"]+)"', line)
-                if not uri:
-                    return None
-                try:
-                    key = fetch_with_retry(urljoin(url, uri.group(1)), cookie)
-                except RuntimeError:
-                    return None
-                (tmp_dir / "key.bin").write_bytes(key)
-                line = re.sub(r'URI="[^"]+"', 'URI="key.bin"', line)
-            local_lines.append(line)
-        elif line.startswith("#EXT-X-MAP"):
-            uri = re.search(r'URI="([^"]+)"', line)
-            if not uri:
-                return None
-            try:
-                init = fetch_with_retry(urljoin(url, uri.group(1)), cookie)
-            except RuntimeError:
-                return None
-            (tmp_dir / "init.mp4").write_bytes(init)
-            line = re.sub(r'URI="[^"]+"', 'URI="init.mp4"', line)
-            local_lines.append(line)
-        elif line.startswith("#"):
-            local_lines.append(line)
-        else:
-            name = f"seg_{seg_index:05d}.ts"
-            seg_tasks.append((name, urljoin(url, line)))
-            local_lines.append(name)
-            seg_index += 1
-    if not seg_tasks:
-        return None
-    playlist = tmp_dir / "local.m3u8"
-    playlist.write_text("\n".join(local_lines) + "\n", encoding="utf-8")
-    return playlist, seg_tasks
-
-
 _local = threading.local()
 _progress_callback = ContextVar("progress_callback", default=None)
 _cancel_check = ContextVar("cancel_check", default=None)
@@ -234,9 +166,7 @@ def print_progress(done, total, extra="", unit="MB", final=False, speed=0.0, sta
     width = 24
     filled = int(width * pct / 100)
     bar = "#" * filled + "-" * (width - filled)
-    if unit == "片":
-        amount = f"{done}/{total} 片"
-    elif unit == "秒":
+    if unit == "秒":
         amount = f"{done:.0f}/{total:.0f} 秒"
     else:
         amount = f"{done / 1048576:6.1f}/{total / 1048576:6.1f} MB"
@@ -307,31 +237,6 @@ def m3u8_duration(video_url, cookie):
         return 0.0
 
 
-def finalize_hls(ffmpeg, playlist, tmp_dir, target):
-    """把本地 m3u8 + key.bin 用 ffmpeg 解密合成 MP4。"""
-    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error",
-           "-allowed_extensions", "ALL", "-y", "-i", str(playlist),
-           "-c", "copy", "-f", "mp4", str(target)]
-    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    try:
-        while proc.poll() is None:
-            time.sleep(0.2)
-            check_canceled()
-        err = proc.stderr.read().decode("utf-8", errors="replace").strip()
-        ok = proc.returncode == 0 and target.exists() and target.stat().st_size > 0
-        if not ok and err:
-            label = getattr(_local, "label", "")
-            log_output(f"{label}ffmpeg 合成失败：{err[-500:]}")
-        return ok
-    except RuntimeError:
-        proc.terminate()
-        try:
-            proc.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        raise
-
-
 def finalize_range(tmp_dir, ranges, total, target):
     """按序合并 Range 分块。"""
     with open(target, "wb") as out:
@@ -342,62 +247,10 @@ def finalize_range(tmp_dir, ranges, total, target):
         raise RuntimeError("合并后文件大小不符")
 
 
-def fast_download(video_url, cookie, target, threads, ffmpeg, probe=None, defer_finalize=False):
-    """多连接分块下载；返回 True 表示成功，False 表示应回退 ffmpeg。
-    defer_finalize=True 时只下载分片并返回待合成任务 dict，供独立合成线程处理。"""
-    kind, final_url, total, reason = probe or probe_source(video_url, cookie)
+def fast_download(cookie, target, threads, probe, defer_finalize=False):
+    """Download HTTP byte ranges, or return a merge job when requested."""
+    kind, final_url, total, reason = probe
     label = getattr(_local, "label", "")
-    if kind == "m3u8":
-        tmp_dir = target.parent / (target.name + ".hls")
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        handoff = False
-        try:
-            prepared = prepare_hls_playlist(final_url, cookie, tmp_dir)
-            if not prepared:
-                log_output(f"{label}分块跳过：m3u8 结构不支持并行，改用 ffmpeg")
-                return False
-            playlist, seg_tasks = prepared
-            encrypted = (tmp_dir / "key.bin").exists()
-            log_output(
-                f"{label}m3u8 分片并行下载：{len(seg_tasks)} 片，{threads} 线程"
-                + ("（AES-128 加密）" if encrypted else "")
-            )
-
-            def save_seg(item):
-                name, seg_url = item
-                data = fetch_with_retry(seg_url, cookie)
-                (tmp_dir / name).write_bytes(data)
-                return len(data)
-
-            done_seg, done_bytes, seg_total = 0, 0, len(seg_tasks)
-            start_time = time.monotonic()
-            with ThreadPoolExecutor(max_workers=threads) as pool:
-                futures = [pool.submit(copy_context().run, save_seg, item) for item in seg_tasks]
-                for future in as_completed(futures):
-                    check_canceled()
-                    done_bytes += future.result()
-                    done_seg += 1
-                    elapsed = max(0.01, time.monotonic() - start_time)
-                    speed = done_bytes / elapsed / 1048576
-                    emit_status(
-                        f"  已下载 {done_bytes / 1048576:.1f} MB  "
-                        f"{speed:.1f} MB/s  {done_seg}/{seg_total} 片"
-                    )
-                    report_progress(
-                        done=done_seg, total=seg_total, speed=speed,
-                        status="AES 分片下载" if encrypted else "分片下载",
-                        unit="片", downloaded=done_bytes,
-                    )
-            emit_status(f"  分片下载完成 {done_bytes / 1048576:.1f} MB，等待合成 MP4", final=not defer_finalize)
-            report_progress(done=done_seg, total=seg_total, status="合成 MP4", unit="片", downloaded=done_bytes)
-            if defer_finalize:
-                handoff = True
-                return {"type": "hls", "playlist": playlist, "tmp_dir": tmp_dir, "target": target}
-            return finalize_hls(ffmpeg, playlist, tmp_dir, target)
-        finally:
-            if not handoff:
-                shutil.rmtree(tmp_dir, ignore_errors=True)
-
     if kind != "range" or total < 2 * 1024 * 1024:
         log_output(f"{label}分块跳过：{reason}")
         return False
@@ -554,7 +407,7 @@ def prepare_lesson(lesson, video_url, cookie, threads, out_dir, defer_finalize=F
                     "label": label, "video_url": video_url, "expected_total": 0,
                     "expected_duration": duration}
         result = fast_download(
-            video_url, cookie, tmp_target, threads, None, probe,
+            cookie, tmp_target, threads, probe,
             defer_finalize=defer_finalize,
         )
         expected_total = total if kind == "range" else 0
@@ -590,9 +443,6 @@ def finish_lesson(job, ffmpeg):
         kind = job.get("type")
         if kind == "ready":
             ok = True
-        elif kind == "hls":
-            report_progress(status="合成 MP4", done=0, total=0)
-            ok = finalize_hls(ffmpeg, job["playlist"], tmp_dir, tmp_target)
         elif kind == "range":
             finalize_range(tmp_dir, job["ranges"], job["total"], tmp_target)
             ok = True
