@@ -1,49 +1,44 @@
 # iqihang-toolkit
 
-爱启航已购课程播放与下载工具，提供命令行和本地网页控制台。
+批量下载爱启航已购课程为 MP4，也可以通过命令行用 mpv 播放课程。
 
-## 项目来源
+本项目借鉴自 [Tony15246/iqihang-cli](https://github.com/Tony15246/iqihang-cli)，在此基础上加入了本地网页控制台和批量下载管理。
 
-本项目借鉴了 Tony15246 的 `iqihang-cli`，参考了原项目的课程访问和命令行操作方式，并在此基础上加入了本地网页控制台和批量下载管理。原项目见 [Tony15246/iqihang-cli](https://github.com/Tony15246/iqihang-cli)。
+## 快速开始
 
-## 使用方法
+准备好 Python 3 和 FFmpeg。在终端执行以下命令。
 
-从项目根目录运行以下命令。先安装 FFmpeg。如需从命令行播放课程，再安装 mpv。账号和工具路径可以在下方的网页控制台保存，也可以在项目根目录手动填写 `config.json`。此文件包含账号密码，仅保存在本地。
-
-``` json
-{
-    "phone": "xxxxxxxxxxx",
-    "password": "xxxxxxxx",
-    "mpv_path": "/your/path/to/mpv",
-    "ffmpeg_path": "/your/path/to/ffmpeg"
-}
+```bash
+git clone https://github.com/gastronomeman/iqihang-toolkit.git
+cd iqihang-toolkit
+python -m pip install -r requirements.txt
+python webui.py
 ```
-使用如下命令安装依赖
-```
-pip install -r requirements.txt
-```
-使用如下命令运行脚本
-```
+
+1. 打开 [本地下载控制台](http://127.0.0.1:8765)。
+2. 在 **下载设置 → 账号** 填写爱启航手机号和密码。如果页面提示未找到 FFmpeg，在 **播放器和下载工具** 中填写 FFmpeg 可执行文件的路径。
+3. 选择保存目录，点击 **保存设置**。保存目录留空时，视频会下载到启动程序时的目录。
+4. 选择课程，展开章节并勾选课时，点击 **开始下载**。下载时可查看进度，也可暂停、继续或取消。
+
+## 命令行用法
+
+如果已经在网页控制台保存了设置，可以直接运行以下命令。
+
+```bash
 python test.py
 ```
 
-## 本地网页控制台
+按提示选择课程和课时。需要用 mpv 播放时，先安装 mpv，再在网页设置中填写它的路径。使用 `python test.py -d` 可跳过操作菜单，直接下载所选课时。
 
-安装依赖后，运行 `python webui.py`，在浏览器打开 [本地下载控制台](http://127.0.0.1:8765)。初次使用可在「下载设置」的「账号」中填写手机号和密码，在「播放器和下载工具」中填写 FFmpeg 和 mpv 路径。点击「保存设置」后会写入项目的 `config.json`。账号输入框留空时保留已保存的值。
+也可以在项目根目录手动创建 `config.json`，填写自己的账号和可执行文件路径。
 
-选中课程后，可以展开章节目录并勾选课时。页面支持设置并发、暂停、继续和取消下载。
-
-在「下载设置」中点击「浏览…」可用系统窗口选择本机文件夹，也可以直接输入 SMB 路径。点击「保存设置」应用修改。留空下载目录时，文件保存到启动程序时的当前目录。
-
-## 代码结构
-
-- `test.py` 和 `webui.py` 分别是命令行和网页控制台的启动入口。
-- `iqihang/cli.py` 负责命令行交互，`iqihang/client.py` 负责登录、课程目录和原有课程接口。
-- `iqihang/download.py` 负责下载与 FFmpeg 合成，`iqihang/manager.py` 管理网页端的批量任务、进度和取消。
-- `iqihang/server.py` 提供本地 HTTP 接口，`iqihang/config.py` 负责配置读写，`iqihang/desktop.py` 封装桌面交互。
-
-## 回归测试
-
+```json
+{
+  "phone": "你的手机号",
+  "password": "你的密码",
+  "ffmpeg_path": "C:/tools/ffmpeg/bin/ffmpeg.exe",
+  "mpv_path": "C:/tools/mpv/mpv.exe"
+}
 ```
-python -m unittest discover -s tests -v
-```
+
+FFmpeg 已加入系统 PATH 时，`ffmpeg_path` 可留空。只下载课程时，可省略 `mpv_path`。账号密码保存在本地的 `config.json`，请勿分享此文件。
