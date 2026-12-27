@@ -1,0 +1,10 @@
+*.json
+.idea/
+.venv/
+__pycache__/
+*.pyc
+*.bak
+*.mp4
+*.mp4.part
+*.mp4.part.parts/
+*.mp4.part.hls/
